@@ -52,6 +52,24 @@ describe("validateWorkflow", () => {
     );
   });
 
+  it("reports a missing trigger when a workflow has only a terminal node", () => {
+    const result = validateWorkflow(
+      [node("terminal", "decision_gateway", "output")],
+      []
+    );
+
+    assert.ok(result.issues.some((issue) => issue.rule === "trigger"));
+  });
+
+  it("reports a missing terminal when a workflow has only a trigger node", () => {
+    const result = validateWorkflow(
+      [node("trigger", "trigger", "input")],
+      []
+    );
+
+    assert.ok(result.issues.some((issue) => issue.rule === "terminal"));
+  });
+
   it("uses node metadata and types rather than display labels", () => {
     const result = validateWorkflow(
       [node("source", "trigger", "input"), node("sink", "decision_gateway", "output")],
