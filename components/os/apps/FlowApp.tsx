@@ -35,6 +35,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useOSStore } from "@/lib/store/useOSStore";
 import { WorkflowExecutionRecord, ExecutionStepLog } from "../types";
+import {
+  validateWorkflow,
+  WorkflowValidationResult,
+} from "@/lib/workflow/validateWorkflow";
 
 const initialNodes: Node[] = [
   {
@@ -172,18 +176,67 @@ export function FlowApp() {
   const [lastExecution, setLastExecution] = useState<WorkflowExecutionRecord | null>(null);
   const [showDebugger, setShowDebugger] = useState(false);
   const [selectedStep, setSelectedStep] = useState<ExecutionStepLog | null>(null);
+  const [validationResult, setValidationResult] = useState<WorkflowValidationResult | null>(null);
 
   const { recordExecution } = useOSStore();
 
   const onConnect = useCallback(
-    (params: Connection) =>
+    (params: Connection) => {
+      setValidationResult(null);
       setEdges((eds) =>
         addEdge({ ...params, animated: true, style: { stroke: "#38bdf8", strokeWidth: 2 } }, eds)
-      ),
+      );
+    },
     [setEdges]
   );
 
+  const handleNodesChange = useCallback(
+    (changes: Parameters<typeof onNodesChange>[0]) => {
+      setValidationResult(null);
+      onNodesChange(changes);
+    },
+    [onNodesChange]
+  );
+
+  const handleEdgesChange = useCallback(
+    (changes: Parameters<typeof onEdgesChange>[0]) => {
+      setValidationResult(null);
+      onEdgesChange(changes);
+    },
+    [onEdgesChange]
+  );
+
+  const runValidation = () => {
+    const result = validateWorkflow(nodes, edges);
+    setValidationResult(result);
+    return result;
+  };
+
+  const invalidNodeIds = new Set(
+    validationResult?.issues
+      .map((issue) => issue.nodeId)
+      .filter((nodeId): nodeId is string => nodeId !== null) ?? []
+  );
+  const canvasNodes = nodes.map((node) =>
+    invalidNodeIds.has(node.id)
+      ? {
+          ...node,
+          style: {
+            ...node.style,
+            border: "1px solid rgba(251, 113, 133, 0.95)",
+            boxShadow: "0 0 0 2px rgba(244, 63, 94, 0.28), 0 8px 32px rgba(0,0,0,0.4)",
+          },
+        }
+      : node
+  );
+
   const runRealWorkflowExecution = async () => {
+    const validation = runValidation();
+    if (!validation.isValid) {
+      setExecutionState("Validation failed — resolve workflow errors");
+      return;
+    }
+
     setIsExecuting(true);
     setExecutionState("Validating & Dispatching to Server Engine...");
 
@@ -267,6 +320,7 @@ export function FlowApp() {
     setEdges(initialEdges);
     setExecutionState("Flow reset to default architecture");
     setLastExecution(null);
+    setValidationResult(null);
   };
 
   const exportDiagnostics = () => {
@@ -303,6 +357,14 @@ export function FlowApp() {
         </div>
 
         <div className="flex items-center gap-2">
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={runValidation}
+            className="text-[11px] border-zinc-700 gap-1 text-zinc-300 bg-zinc-800/50"
+          >
+            <CheckCircle2 className="size-3 text-emerald-400" /> Validate Flow
+          </Button>
           <Button
             size="xs"
             variant="outline"
@@ -345,10 +407,10 @@ export function FlowApp() {
       {/* ReactFlow Canvas */}
       <div className="flex-1 w-full relative">
         <ReactFlow
-          nodes={nodes}
+          nodes={canvasNodes}
           edges={edges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
+          onNodesChange={handleNodesChange}
+          onEdgesChange={handleEdgesChange}
           onConnect={onConnect}
           fitView
           attributionPosition="bottom-left"
@@ -375,6 +437,54 @@ export function FlowApp() {
           <div className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-emerald-400"></span> Vector DB</div>
           <div className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-blue-400"></span> Gateway</div>
         </div>
+
+        {/* Workflow preflight summary */}
+        {validationResult && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`absolute top-4 right-4 z-20 w-72 max-w-[calc(100%-2rem)] rounded-xl border p-3 shadow-xl backdrop-blur-xl ${
+              validationResult.isValid
+                ? "border-emerald-500/40 bg-zinc-950/95"
+                : "border-rose-500/50 bg-zinc-950/95"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-zinc-100">Workflow validation</span>
+              <Badge
+                variant="outline"
+                className={`text-[10px] ${
+                  validationResult.isValid
+                    ? "border-emerald-500/40 text-emerald-300"
+                    : "border-rose-500/40 text-rose-300"
+                }`}
+              >
+                {validationResult.isValid ? "Passed" : "Blocked"}
+              </Badge>
+            </div>
+            <p className="mt-1 text-[11px] text-zinc-400">
+              {validationResult.checks.filter((check) => check.passed).length}/
+              {validationResult.checks.length} checks passed
+              {validationResult.issues.length > 0 &&
+                ` • ${validationResult.issues.length} error(s)`}
+            </p>
+            {validationResult.issues.length > 0 && (
+              <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto border-t border-zinc-800 pt-2">
+                {validationResult.issues.map((issue, index) => (
+                  <li
+                    key={`${issue.rule}-${issue.nodeId ?? "workflow"}-${index}`}
+                    className="text-[10px] leading-relaxed text-rose-200"
+                  >
+                    <span className="font-mono text-rose-400">
+                      {issue.nodeId ? `Node ${issue.nodeId}: ` : "Workflow: "}
+                    </span>
+                    {issue.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {/* Time-Travel Debugger Overlay Panel (Phase 7) */}
         {showDebugger && (
